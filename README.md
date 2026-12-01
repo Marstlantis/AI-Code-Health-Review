@@ -75,7 +75,7 @@ python3 scripts/summarize_sarif.py report.sarif --format markdown
 python3 scripts/summarize_sarif.py report.sarif --format json
 ```
 
-The script preserves driver and extension rule-component metadata, rule names and ranks, baseline state, supplied fingerprints, all result locations, suppression justifications, and code-flow counts. An empty `runs` array stays distinct from `runs: null`, which means the producer failed to populate runs.
+The script preserves driver and extension rule-component metadata, rule names and ranks, baseline state, supplied fingerprints, result locations, suppression justifications, and code-flow counts. It resolves file indexes within each run and keeps unresolved locations as separate results unless a supplied fingerprint establishes identity. An empty `runs` array stays distinct from `runs: null`, which means the producer failed to populate runs. Each run reports execution and result state separately. Counts describe inline results, and external result references have their own state.
 
 Normalization is deterministic and deduplication is conservative. The script does not verify source behavior, reachability, exploitability, severity, or correctness. Its output retains report paths and messages, so keep it local unless disclosure is authorized.
 
@@ -90,7 +90,7 @@ python3 scripts/summarize_code_health.py report.json --tool-name example-analyze
 python3 scripts/summarize_code_health.py report.json --tool-name example-analyzer --format json
 ```
 
-The script retains the tool's scores, severities, metrics, languages, file counts, and optional locations. It reports whether coverage is available, partial, empty, not populated, or unknown. A score of 100 with zero analyzed files provides no evidence of code health. Missing weights, include/exclude configuration, parser mode, failure counts, or metric locations remain unavailable; they cannot support a project-wide score claim.
+The script retains the tool's scores, severities, metrics, languages, file counts, and optional locations. It reports whether coverage is available, partial, empty, not populated, or unknown. A score of 100 with zero analyzed files provides no evidence of code health. Configuration coverage reports which of `weights`, `include`, and `exclude` are missing. The output retains configuration container names and leaves setting values in the source report. Score comparisons require the effective settings and equivalent analysis coverage.
 
 The normalizer prepares a supplied local report for verification against the source. It does not run the analyzer, install npm packages, invoke MCP, upload source, validate metric formulas, or decide whether refactoring is needed. Output retains report paths, project paths, file paths, and metric details, so keep it local unless disclosure is authorized.
 
@@ -169,7 +169,7 @@ ai-code-health-review/
 
 ## Validation
 
-Python 3.10 or newer is required only for the bundled scripts and tests. The skill instructions themselves have no runtime package dependency.
+Python 3.10 or newer is required only for the bundled scripts and tests. The skill instructions themselves have no runtime package dependency. The separate Codex skill format check uses a Python environment with PyYAML.
 
 ```bash
 python3 "${CODEX_HOME:-$HOME/.codex}/skills/.system/skill-creator/scripts/quick_validate.py" .

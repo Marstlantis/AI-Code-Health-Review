@@ -83,13 +83,13 @@ Establish the failure before editing within the user's existing authorization; d
 
 ## Evidence Collection
 
-Prefer fast, read-only commands and language-aware parsers where available:
+Prefer fast inspection commands and language-aware parsers. Before using Git worktree commands, apply `execution-safety.md` to the relevant Git configuration and attributes. Configured filters and filesystem-monitor hooks can execute programs. Start from a supplied diff when it is the review target.
 
 ```bash
 rg --files
-git status --short
-git diff --stat
-git diff
+git --no-optional-locks status --short
+git --no-optional-locks --no-pager diff --no-ext-diff --no-textconv --stat
+git --no-optional-locks --no-pager diff --no-ext-diff --no-textconv
 git rev-parse --verify HEAD
 rg -n "TODO|FIXME|HACK|XXX"
 sed -n '1,220p' path/to/file

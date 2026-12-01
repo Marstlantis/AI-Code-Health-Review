@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from copy import deepcopy
@@ -344,6 +346,93 @@ class NormalizeSarifTests(unittest.TestCase):
 
             with self.assertRaises(sarif.SarifError):
                 sarif.load_sarif(path)
+
+
+class SarifCommandTests(unittest.TestCase):
+    def summarize(self, data: dict) -> tuple[dict, str]:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.sarif"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            outputs = {}
+            for output_format in ("json", "markdown"):
+                outputs[output_format] = subprocess.run(
+                    [sys.executable, "-B", str(MODULE_PATH), str(path), "--format", output_format],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                ).stdout
+        return json.loads(outputs["json"]), outputs["markdown"]
+
+    def test_cli_keeps_indexed_files_and_unresolved_locations_distinct(self) -> None:
+        data = sample_sarif()
+        run = data["runs"][0]
+        run["artifacts"] = [
+            {"location": {"uri": "src/first.py", "uriBaseId": "%SRCROOT%"}},
+            {"location": {"uri": "src/second.py"}},
+        ]
+        run["results"] = [
+            {
+                "ruleId": "EX001",
+                "message": {"text": "Review this expression"},
+                "locations": [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {"index": index},
+                            "region": {"startLine": 5},
+                        }
+                    }
+                ],
+            }
+            for index in (0, 1, 7, 7)
+        ]
+
+        summary, markdown = self.summarize(data)
+
+        self.assertEqual(summary["raw_result_count"], 4)
+        self.assertEqual(summary["normalized_result_count"], 4)
+        self.assertEqual(summary["duplicates_collapsed"], 0)
+        locations = [row["locations"][0] for row in summary["results"]]
+        self.assertCountEqual(
+            [(location["artifact_index"], location["uri"]) for location in locations],
+            [(0, "src/first.py"), (1, "src/second.py"), (7, "(unknown)"), (7, "(unknown)")],
+        )
+        first = next(location for location in locations if location["artifact_index"] == 0)
+        self.assertEqual(first["uri_base_id"], "%SRCROOT%")
+        self.assertIn("src/first.py:5", markdown)
+        self.assertIn("src/second.py:5", markdown)
+        self.assertIn("artifact index 7", markdown)
+
+    def test_cli_distinguishes_successful_empty_failed_and_unavailable_runs(self) -> None:
+        data = sample_sarif()
+        tool = data["runs"][0]["tool"]
+        data["runs"] = [
+            {"tool": tool, "invocations": [{"executionSuccessful": True}], "results": []},
+            {"tool": tool, "invocations": [{"executionSuccessful": False}], "results": None},
+            {"tool": tool},
+            {
+                "tool": tool,
+                "externalPropertyFileReferences": {
+                    "results": [{"location": {"uri": "separate.sarif-external-properties"}, "itemCount": 1}]
+                },
+            },
+        ]
+
+        summary, markdown = self.summarize(data)
+
+        self.assertEqual(summary["raw_result_count"], 0)
+        self.assertEqual(
+            [(run["results_state"], run["execution_state"]) for run in summary["runs"]],
+            [
+                ("empty", "succeeded"),
+                ("not_populated", "failed"),
+                ("missing", "unavailable"),
+                ("external", "unavailable"),
+            ],
+        )
+        self.assertIn("| 0 | empty | succeeded |", markdown)
+        self.assertIn("| 0 | not populated | failed |", markdown)
+        self.assertIn("| 0 | external | unavailable |", markdown)
 
 
 if __name__ == "__main__":

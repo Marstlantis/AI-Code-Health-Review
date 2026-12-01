@@ -255,11 +255,23 @@ def normalize_report(
     config_fields = [
         key for key in ("configuration", "config", "invocation") if isinstance(data.get(key), dict)
     ]
-    configuration_state = "available" if config_fields else "unavailable"
-    if configuration_state == "unavailable":
+    configuration_objects = [data[key] for key in config_fields]
+    configuration_presence = {
+        "weights": any(_mapping(config.get("weights")) for config in configuration_objects)
+    }
+    for key in ("include", "exclude"):
+        configuration_presence[key] = any(
+            isinstance(patterns, list) and all(isinstance(pattern, str) for pattern in patterns)
+            for patterns in (config.get(key) for config in configuration_objects)
+        )
+
+    missing_config_fields = [key for key, present in configuration_presence.items() if not present]
+    configuration_state = "available"
+    if missing_config_fields:
+        configuration_state = "partial" if any(configuration_presence.values()) else "unavailable"
         notices.append(
-            "Analyzer configuration, metric weights, include patterns, and exclusions are not "
-            "present in this report; do not compare or gate on its score without them."
+            f"Missing analyzer configuration fields include {', '.join(missing_config_fields)}. "
+            "Score comparisons require the effective analysis settings."
         )
 
     metrics = [metric for file_entry in files for metric in file_entry["metrics"]]
@@ -312,6 +324,7 @@ def normalize_report(
         "tool_overall_score": tool_overall_score,
         "configuration_state": configuration_state,
         "configuration_fields": config_fields,
+        "missing_configuration_fields": missing_config_fields,
         "location_metadata_state": location_metadata_state,
         "language_counts": dict(Counter(item["language"] for item in files)),
         "tool_severity_counts": dict(

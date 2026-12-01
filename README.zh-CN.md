@@ -75,7 +75,7 @@ python3 scripts/summarize_sarif.py report.sarif --format markdown
 python3 scripts/summarize_sarif.py report.sarif --format json
 ```
 
-脚本保留 driver 和 extension 规则组件的元数据、规则名称和 rank、基线状态、原始指纹、全部结果位置、抑制理由和代码流数量。空 `runs` 数组与 `runs: null` 会分别保留；后者表示报告生产者未能填充 runs。
+脚本保留 driver 和 extension 规则组件的元数据、规则名称和 rank、基线状态、原始指纹、结果位置、抑制理由和代码流数量。文件索引在所属运行的记录中解析。位置未解析的结果单独保留，提供相同指纹时按指纹识别。空 `runs` 数组与 `runs: null` 分别保留。每次运行单独报告执行状态和结果状态，数量指内嵌结果，外部引用另有状态。
 
 规范化结果是确定的，去重采用保守规则。脚本不会验证源码行为、可达性、可利用性、严重度或正确性。输出保留报告中的路径和消息，未经授权应留在本地。
 
@@ -90,7 +90,7 @@ python3 scripts/summarize_code_health.py report.json --tool-name example-analyze
 python3 scripts/summarize_code_health.py report.json --tool-name example-analyzer --format json
 ```
 
-脚本保留工具提供的分数、严重度、指标、语言、文件数量和可选位置信息，并区分覆盖状态：可用、部分覆盖、空范围、未填充或未知。即使工具报告 100 分，只要没有实际分析文件，就不能说明代码健康。缺失的权重、include/exclude 配置、解析器模式、失败计数或指标位置仍标为不可用，不能用于支持项目整体评分。
+脚本保留工具提供的分数、严重度、指标、语言、文件数量和可选位置信息，并区分覆盖状态：可用、部分覆盖、空范围、未填充或未知。即使工具报告 100 分，只要没有实际分析文件，就不能说明代码健康。配置完整度会列出缺失的 `weights`、`include` 和 `exclude`。输出保留配置对象名称，具体配置值留在原报告中。要比较评分，需核对实际分析设置和覆盖范围。
 
 脚本整理用户提供的本地报告，供后续对照源码核实。它不会运行分析器、安装 npm 包、调用 MCP、上传源码、验证指标公式或判断是否需要重构。输出保留报告路径、项目路径、文件路径和指标详情，未经授权应留在本地。
 
@@ -169,7 +169,7 @@ ai-code-health-review/
 
 ## 验证
 
-内置脚本和测试需要 Python 3.10 或更高版本；技能指令本身没有运行时包依赖。
+内置脚本和测试需要 Python 3.10 或更高版本。技能指令本身没有运行时包依赖。单独运行 Codex 技能格式检查时，所用的 Python 环境需提供 PyYAML。
 
 ```bash
 python3 "${CODEX_HOME:-$HOME/.codex}/skills/.system/skill-creator/scripts/quick_validate.py" .

@@ -154,12 +154,21 @@ def _message(result: dict[str, Any]) -> str:
     )
 
 
-def _locations(result: dict[str, Any]) -> list[dict[str, Any]]:
+def _locations(result: dict[str, Any], artifacts: list[Any]) -> list[dict[str, Any]]:
     normalized: list[dict[str, Any]] = []
     for raw_location in _list(result.get("locations")):
         location = _mapping(raw_location)
         physical = _mapping(location.get("physicalLocation"))
         artifact = _mapping(physical.get("artifactLocation"))
+        artifact_index = artifact.get("index")
+        referenced_location = {}
+        if _valid_index(artifact_index, len(artifacts)):
+            indexed_artifact = _mapping(artifacts[artifact_index])
+            referenced_location = _mapping(indexed_artifact.get("location"))
+        uri = _text(artifact.get("uri")) or _text(referenced_location.get("uri"), "(unknown)")
+        uri_base_id = _text(artifact.get("uriBaseId"))
+        if not uri_base_id and uri == referenced_location.get("uri"):
+            uri_base_id = _text(referenced_location.get("uriBaseId"))
         region = _mapping(physical.get("region"))
         line_value = region.get("startLine")
         line = (
@@ -177,14 +186,19 @@ def _locations(result: dict[str, Any]) -> list[dict[str, Any]]:
             logical_name = _text(logical.get("fullyQualifiedName")) or _text(
                 logical.get("name")
             )
-        normalized.append(
-            {
-                "uri": _text(artifact.get("uri"), "(unknown)"),
-                "uri_base_id": _text(artifact.get("uriBaseId")),
-                "line": line,
-                "logical_name": logical_name,
-            }
-        )
+        entry = {
+            "uri": uri,
+            "uri_base_id": uri_base_id,
+            "line": line,
+            "logical_name": logical_name,
+        }
+        if (
+            isinstance(artifact_index, int)
+            and not isinstance(artifact_index, bool)
+            and artifact_index >= 0
+        ):
+            entry["artifact_index"] = artifact_index
+        normalized.append(entry)
     return normalized or [
         {"uri": "(unknown)", "uri_base_id": "", "line": None, "logical_name": ""}
     ]
@@ -236,6 +250,32 @@ def _tool_version(driver: dict[str, Any]) -> str:
     )
 
 
+def _results_state(run: dict[str, Any]) -> str:
+    external_references = _mapping(run.get("externalPropertyFileReferences"))
+    if _list(external_references.get("results")):
+        return "external"
+    if "results" not in run:
+        return "missing"
+    results = run["results"]
+    if results is None:
+        return "not_populated"
+    if not isinstance(results, list):
+        return "invalid"
+    return "available" if results else "empty"
+
+
+def _execution_state(run: dict[str, Any]) -> str:
+    states = [
+        _mapping(invocation).get("executionSuccessful")
+        for invocation in _list(run.get("invocations"))
+    ]
+    if any(state is False for state in states):
+        return "failed"
+    if states and all(state is True for state in states):
+        return "succeeded"
+    return "unavailable"
+
+
 def normalize_sarif(data: dict[str, Any], source: str = "") -> dict[str, Any]:
     normalized_runs: list[dict[str, Any]] = []
     normalized_results: list[dict[str, Any]] = []
@@ -257,6 +297,7 @@ def normalize_sarif(data: dict[str, Any], source: str = "") -> dict[str, Any]:
         tool_name = _text(driver.get("name"), "(unknown-tool)")
         tool_version = _tool_version(driver)
         extensions = _list(_mapping(run.get("tool")).get("extensions"))
+        artifacts = _list(run.get("artifacts"))
         raw_results = _list(run.get("results"))
 
         normalized_runs.append(
@@ -265,6 +306,8 @@ def normalize_sarif(data: dict[str, Any], source: str = "") -> dict[str, Any]:
                 "tool": tool_name,
                 "version": tool_version,
                 "result_count": len(raw_results),
+                "results_state": _results_state(run),
+                "execution_state": _execution_state(run),
                 "automation_id": _text(
                     _mapping(run.get("automationDetails")).get("id"), "unavailable"
                 ),
@@ -283,7 +326,7 @@ def normalize_sarif(data: dict[str, Any], source: str = "") -> dict[str, Any]:
             )
             baseline = _text(result.get("baselineState"), "unavailable")
             message = _message(result)
-            locations = _locations(result)
+            locations = _locations(result, artifacts)
             primary_location = locations[0]
             uri = primary_location["uri"]
             line = primary_location["line"]
@@ -303,8 +346,9 @@ def normalize_sarif(data: dict[str, Any], source: str = "") -> dict[str, Any]:
                 _text(component.get("guid")),
             )
 
+            identity: tuple[Any, ...] | None
             if fingerprints:
-                identity: tuple[Any, ...] = (
+                identity = (
                     run_index,
                     tool_name,
                     component_identity,
@@ -312,7 +356,7 @@ def normalize_sarif(data: dict[str, Any], source: str = "") -> dict[str, Any]:
                     tuple(fingerprints),
                 )
                 identity_source = "supplied fingerprint"
-            else:
+            elif all(location["uri"] != "(unknown)" for location in locations):
                 identity = (
                     run_index,
                     tool_name,
@@ -330,8 +374,11 @@ def normalize_sarif(data: dict[str, Any], source: str = "") -> dict[str, Any]:
                     message,
                 )
                 identity_source = "heuristic location/message"
+            else:
+                identity = None
+                identity_source = "unresolved location"
 
-            if identity in seen:
+            if identity is not None and identity in seen:
                 existing = normalized_results[seen[identity]]
                 existing["duplicate_count"] += 1
                 if LEVEL_ORDER.get(level, 5) < LEVEL_ORDER.get(existing["level"], 5):
@@ -389,7 +436,8 @@ def normalize_sarif(data: dict[str, Any], source: str = "") -> dict[str, Any]:
                 "duplicate_count": 1,
                 "verification_status": "unverified",
             }
-            seen[identity] = len(normalized_results)
+            if identity is not None:
+                seen[identity] = len(normalized_results)
             normalized_results.append(item)
 
     for item in normalized_results:
@@ -414,6 +462,8 @@ def normalize_sarif(data: dict[str, Any], source: str = "") -> dict[str, Any]:
         "and correctness remain unverified. Output retains report paths and messages, "
         "which may be sensitive."
     )
+    if any(run["results_state"] == "external" for run in normalized_runs):
+        notice += " Some runs reference external results. Result counts describe inline data."
     if runs_state == "population_failed":
         notice = (
             "SARIF runs is null: the producer attempted to populate runs but failed; "
@@ -486,17 +536,20 @@ def render_markdown(summary: dict[str, Any], limit: int) -> str:
         "",
         "## Runs",
         "",
-        "| Run | Tool | Version | Results | Automation ID | Baseline GUID |",
-        "|---:|---|---|---:|---|---|",
+        "| Run | Tool | Version | Results | Result state | Execution | Automation ID | Baseline GUID |",
+        "|---:|---|---|---:|---|---|---|---|",
     ]
 
     for run in summary["runs"]:
         lines.append(
-            "| {run} | {tool} | {version} | {count} | {automation} | {baseline} |".format(
+            "| {run} | {tool} | {version} | {count} | {results_state} | {execution} | "
+            "{automation} | {baseline} |".format(
                 run=run["run"],
                 tool=_escape_markdown(run["tool"]),
                 version=_escape_markdown(run["version"]),
                 count=run["result_count"],
+                results_state=_escape_markdown(run["results_state"].replace("_", " ")),
+                execution=_escape_markdown(run["execution_state"]),
                 automation=_escape_markdown(run["automation_id"]),
                 baseline=_escape_markdown(run["baseline_guid"]),
             )
@@ -515,6 +568,9 @@ def render_markdown(summary: dict[str, Any], limit: int) -> str:
     results = summary["results"] if limit == 0 else summary["results"][:limit]
     for item in results:
         location = item["uri"]
+        artifact_index = item["locations"][0].get("artifact_index")
+        if location == "(unknown)" and artifact_index is not None:
+            location = f"(unknown artifact index {artifact_index})"
         if item["line"] is not None:
             location = f"{location}:{item['line']}"
         if len(item["locations"]) > 1:

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -105,9 +107,42 @@ class NormalizeCodeHealthTests(unittest.TestCase):
         summary = health.normalize_report(data)
         rendered = json.dumps(summary)
 
-        self.assertEqual(summary["configuration_state"], "available")
+        self.assertEqual(summary["configuration_state"], "partial")
+        self.assertEqual(summary["missing_configuration_fields"], ["weights", "include"])
         self.assertEqual(summary["configuration_fields"], ["config"])
         self.assertNotIn("synthetic-secret-must-not-escape", rendered)
+
+    def test_empty_patterns_can_be_explicit_effective_configuration(self) -> None:
+        data = sample_report()
+        data["configuration"] = {"weights": {"complexity": 100}, "include": [], "exclude": []}
+
+        summary = health.normalize_report(data)
+
+        self.assertEqual(summary["configuration_state"], "available")
+        self.assertEqual(summary["missing_configuration_fields"], [])
+
+    def test_cli_reports_missing_effective_configuration_for_invocation_only(self) -> None:
+        data = sample_report()
+        data["invocation"] = {"runner": "synthetic-analyzer"}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            outputs = {}
+            for output_format in ("json", "markdown"):
+                outputs[output_format] = subprocess.run(
+                    [sys.executable, "-B", str(MODULE_PATH), str(path), "--format", output_format],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                ).stdout
+
+        summary = json.loads(outputs["json"])
+        self.assertEqual(summary["configuration_state"], "unavailable")
+        self.assertEqual(summary["configuration_fields"], ["invocation"])
+        self.assertEqual(summary["missing_configuration_fields"], ["weights", "include", "exclude"])
+        self.assertIn("weights, include, exclude", outputs["markdown"])
+        self.assertIn("Configuration metadata: `unavailable`", outputs["markdown"])
 
     def test_preserves_future_location_metadata_without_assuming_it_exists_everywhere(self) -> None:
         data = sample_report()

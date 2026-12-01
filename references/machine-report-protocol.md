@@ -78,7 +78,8 @@ For SARIF 2.1.0:
 - Prefer supplied fingerprints/partial fingerprints for identity. Do not fabricate a stable fingerprint from absolute line numbers.
 - Preserve suppressions and determine whether the run evaluated suppressions consistently.
 - Inspect `codeFlows` when present, but verify the path against source and runtime assumptions.
-- Resolve `ruleIndex` against the tool driver/extension rule list when `ruleId` is absent or incomplete.
+- Resolve `ruleIndex` against the tool driver/extension rule list when `ruleId` is absent or incomplete. Resolve `artifactLocation.index` against the same run's `artifacts` entries.
+- Check each run's execution and result states together. An empty array records zero inline results. Null, missing, or external results and failed executions need separate coverage assessment.
 
 If a SARIF field is missing, say unavailable. Do not infer baseline or suppression state.
 
